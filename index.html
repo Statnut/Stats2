@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Hockey Stat Sheet</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+body { font-family: system-ui; padding: 10px; }
+button { margin: 4px; }
+section { border: 1px solid #ccc; padding: 8px; margin-bottom: 10px; }
+.hidden { display:none; }
+</style>
+</head>
+<body>
+
+<h1>Hockey Stat Sheet</h1>
+
+<section>
+<h2>Season</h2>
+<input id="seasonName" placeholder="Season name">
+<button onclick="addSeason()">Add Season</button>
+<div id="seasonList"></div>
+</section>
+
+<section>
+<h2>Teams</h2>
+<input id="teamName" placeholder="Team name">
+<input id="teamAbbr" placeholder="Abbreviation (e.g. BOS)" maxlength="4">
+<button onclick="addTeam()">Add Team</button>
+<div id="teamList"></div>
+</section>
+
+<section>
+<h2>Roster</h2>
+<select id="teamSelect" onchange="renderRoster()"></select><br>
+<input id="playerName" placeholder="Player name">
+<select id="playerPosition">
+  <option value="F">Forward</option>
+  <option value="D">Defense</option>
+  <option value="G">Goalie</option>
+</select>
+<button onclick="addPlayer()">Add Player</button>
+<ul id="rosterList"></ul>
+</section>
+
+<section>
+<h2>New Game</h2>
+<select id="homeTeam"></select>
+<select id="awayTeam"></select><br>
+<label>
+<input type="checkbox" id="playoffGame"> Playoff Game
+</label><br>
+<button onclick="startGame()">Start Game</button>
+</section>
+
+<section id="gameSection" class="hidden">
+<h2>Game</h2>
+
+<div id="scoreboard"></div>
+<div id="periodDisplay"></div>
+<div id="clockDisplay"></div>
+
+<button onclick="tickClock()">-1:00</button>
+<button onclick="advancePeriod()">Advance Period</button>
+<br>
+
+<button onclick="addGoal('home')">Home Goal</button>
+<button onclick="addGoal('away')">Away Goal</button>
+<button onclick="addShot('home')">Home Shot</button>
+<button onclick="addShot('away')">Away Shot</button>
+<button onclick="addPenalty('home')">Home Penalty</button>
+<button onclick="addPenalty('away')">Away Penalty</button>
+
+<h3>Goal Log</h3>
+<ul id="goalLog"></ul>
+</section>
+
+<script>
+const state = {
+  seasons: [],
+  teams: {},        // { name: { abbr } }
+  rosters: {},      // { team: [{name, pos}] }
+  currentGame: null
+};
+
+function addSeason() {
+  const name = seasonName.value.trim();
+  if (!name) return;
+  state.seasons.push(name);
+  seasonName.value = "";
+  seasonList.innerHTML = state.seasons.map(s => `<div>${s}</div>`).join("");
+}
+
+function addTeam() {
+  const name = teamName.value.trim();
+  const abbr = teamAbbr.value.trim().toUpperCase();
+  if (!name || !abbr) return;
+
+  state.teams[name] = { abbr };
+  state.rosters[name] = [];
+
+  teamName.value = "";
+  teamAbbr.value = "";
+  renderTeams();
+}
+
+function renderTeams() {
+  teamList.innerHTML = "";
+  teamSelect.innerHTML = "";
+  homeTeam.innerHTML = "";
+  awayTeam.innerHTML = "";
+
+  Object.keys(state.teams).forEach(t => {
+    teamList.innerHTML += `<div>${t} (${state.teams[t].abbr})</div>`;
+    teamSelect.innerHTML += `<option>${t}</option>`;
+    homeTeam.innerHTML += `<option>${t}</option>`;
+    awayTeam.innerHTML += `<option>${t}</option>`;
+  });
+  renderRoster();
+}
+
+function addPlayer() {
+  const team = teamSelect.value;
+  const name = playerName.value.trim();
+  const pos = playerPosition.value;
+  if (!name) return;
+
+  state.rosters[team].push({ name, pos });
+  playerName.value = "";
+  renderRoster();
+}
+
+function renderRoster() {
+  const team = teamSelect.value;
+  rosterList.innerHTML = (state.rosters[team] || [])
+    .map(p => `<li>${p.name} — ${p.pos}</li>`).join("");
+}
+
+function startGame() {
+  const home = homeTeam.value;
+  const away = awayTeam.value;
+
+  state.currentGame = {
+    home,
+    away,
+    homeAbbr: state.teams[home].abbr,
+    awayAbbr: state.teams[away].abbr,
+    homeScore: 0,
+    awayScore: 0,
+    homeShots: 0,
+    awayShots: 0,
+    phase: "REG",
+    period: 1,
+    clock: 20,
+    isPlayoff: playoffGame.checked,
+    otCount: 0,
+    goals: []
+  };
+  gameSection.classList.remove("hidden");
+  updateDisplay();
+}
+
+function updateDisplay() {
+  const g = state.currentGame;
+  scoreboard.innerText =
+    `${g.homeAbbr} ${g.homeScore} – ${g.awayScore} ${g.awayAbbr}`;
+  periodDisplay.innerText =
+    g.phase === "REG"
+      ? `Period: ${g.period}`
+      : `Period: OT${g.otCount || ""}`;
+  clockDisplay.innerText = `Clock: ${g.clock}:00`;
+}
+
+function tickClock() {
+  const g = state.currentGame;
+  if (g.clock > 0) g.clock--;
+  if (g.clock === 0) evaluateGameState();
+  updateDisplay();
+}
+
+function advancePeriod() {
+  const g = state.currentGame;
+
+  if (g.phase === "REG") {
+    if (g.period < 3) {
+      g.period++;
+      g.clock = 20;
+    } else {
+      evaluateGameState();
+    }
+  } else if (g.phase === "OT") {
+    evaluateGameState();
+  }
+  updateDisplay();
+}
+
+function addGoal(team) {
+  const g = state.currentGame;
+  if (team === "home") g.homeScore++;
+  else g.awayScore++;
+
+  const abbr = team === "home" ? g.homeAbbr : g.awayAbbr;
+  g.goals.push(`${abbr} goal – ${periodLabel()}`);
+
+  goalLog.innerHTML = g.goals.map(x => `<li>${x}</li>`).join("");
+  evaluateGameState();
+  updateDisplay();
+}
+
+function addShot(team) {
+  if (team === "home") state.currentGame.homeShots++;
+  else state.currentGame.awayShots++;
+}
+
+function addPenalty(team) {
+  alert(`${team} penalty recorded`);
+}
+
+function periodLabel() {
+  const g = state.currentGame;
+  if (g.phase === "REG") return `P${g.period}`;
+  return `OT${g.otCount || ""}`;
+}
+
+function evaluateGameState() {
+  const g = state.currentGame;
+
+  // Regulation end
+  if (g.phase === "REG" && g.period === 3 && g.clock === 0) {
+    if (g.homeScore !== g.awayScore) {
+      alert("Game Final");
+      return;
+    }
+    g.phase = "OT";
+    g.otCount = 1;
+    g.clock = g.isPlayoff ? 20 : 5;
+    return;
+  }
+
+  // OT end
+  if (g.phase === "OT" && g.clock === 0) {
+    if (g.homeScore !== g.awayScore) {
+      alert("Game Final");
+      return;
+    }
+    if (g.isPlayoff) {
+      g.otCount++;
+      g.clock = 20;
+    } else {
+      alert("Shootout");
+    }
+  }
+}
+</script>
+
+</body>
+</html>
